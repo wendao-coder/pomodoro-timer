@@ -4,24 +4,46 @@ export interface TimerControlsProps {
   onReset: () => void
 }
 
+function PauseIcon() {
+  return (
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="white" aria-hidden>
+      <rect x="6" y="5" width="5" height="14" rx="1" />
+      <rect x="13" y="5" width="5" height="14" rx="1" />
+    </svg>
+  )
+}
+
+function PlayIcon() {
+  return (
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="white" aria-hidden>
+      <path d="M9 6.5v11l9-5.5L9 6.5z" />
+    </svg>
+  )
+}
+
 export function TimerControls({ isRunning, onToggleRunning, onReset }: TimerControlsProps) {
   return (
-    <div className="mt-8 flex w-full max-w-sm items-center justify-center gap-3">
+    <div className="mt-2 flex flex-col items-center gap-3">
       <button
         type="button"
         onClick={onToggleRunning}
-        className="flex-1 rounded-xl bg-purple-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-purple-500 active:bg-purple-700"
+        className={[
+          'flex h-[4.5rem] w-[4.5rem] shrink-0 items-center justify-center rounded-full border-0 text-white',
+          'bg-[color:var(--pomodoro-tomato)] hover:bg-[color:var(--pomodoro-tomato-hover)]',
+          'shadow-fab',
+          'transition-[transform,background-color] active:scale-[0.98]',
+        ].join(' ')}
+        aria-label={isRunning ? '暂停' : '开始'}
       >
-        {isRunning ? 'Pause' : 'Start'}
+        {isRunning ? <PauseIcon /> : <PlayIcon />}
       </button>
       <button
         type="button"
         onClick={onReset}
-        className="rounded-xl border border-zinc-200 bg-white px-4 py-3 text-sm font-semibold text-zinc-800 shadow-sm transition-colors hover:bg-zinc-50 active:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800 dark:active:bg-zinc-700"
+        className="text-xs font-medium text-pomodoro-caption underline-offset-2 hover:text-pomodoro-primary hover:underline"
       >
-        Reset
+        重置计时
       </button>
     </div>
   )
 }
-

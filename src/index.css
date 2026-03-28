@@ -3,9 +3,15 @@
 @tailwind utilities;
 
 :root {
-  --accent: #aa3bff;
-  --bg: #ffffff;
-  --text: #111827;
+  --accent: #e62445;
+  --text: #333333;
+  /** 主番茄红：圆环、按钮、Tab/任务主字等 */
+  --pomodoro-tomato: #e62445;
+  --pomodoro-tomato-hover: #c91f3c;
+  /** 与截图一致：极浅粉 Tab/任务槽 rgb(253,233,233) → #fde9e9 */
+  --pomodoro-soft: #fde9e9;
+  /** FOCUSING：偏灰粉小字 */
+  --pomodoro-status: #c4a8ae;
 }
 
 html,
@@ -17,6 +23,7 @@ body,
 body {
   margin: 0;
   font-family:
+    Inter,
     system-ui,
     -apple-system,
     Segoe UI,
@@ -25,7 +32,9 @@ body {
     Arial,
     'Apple Color Emoji',
     'Segoe UI Emoji';
-  background: var(--bg);
+  background: #fff9fa;
+  background-image: linear-gradient(180deg, #fff9fa 0%, var(--pomodoro-soft) 100%);
+  background-attachment: fixed;
   color: var(--text);
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;

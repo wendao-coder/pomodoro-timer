@@ -52,9 +52,9 @@ export function TimerPage() {
 
   const MODES = useMemo(
     () => [
-      { key: 'FOCUS' as const, tabLabel: 'Focus', statusText: 'FOCUSING' as const },
-      { key: 'SHORT_BREAK' as const, tabLabel: 'Short Break', statusText: 'SHORT BREAK' as const },
-      { key: 'LONG_BREAK' as const, tabLabel: 'Long Break', statusText: 'LONG BREAK' as const },
+      { key: 'FOCUS' as const, tabLabel: '专注', statusText: 'FOCUSING' as const },
+      { key: 'SHORT_BREAK' as const, tabLabel: '短休息', statusText: 'SHORT BREAK' as const },
+      { key: 'LONG_BREAK' as const, tabLabel: '长休息', statusText: 'LONG BREAK' as const },
     ],
     [],
   )
@@ -182,18 +182,19 @@ export function TimerPage() {
     ? remainingSeconds
     : getModeDurationSeconds(activeMode, settings)
 
-  return (
-    <div className="min-h-full bg-zinc-50 dark:bg-zinc-950">
-      <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col items-center px-4 py-10">
-        <div className="w-full max-w-md text-center">
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Pomodoro Timer</h1>
-          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">Focus. Rest. Repeat.</p>
-        </div>
+  const modeTotalSeconds = getModeDurationSeconds(activeMode, settings)
 
-        <div className="mt-6 w-full max-w-md rounded-3xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-950">
+  return (
+    <div className="min-h-full">
+      <div className="mx-auto flex min-h-full w-full max-w-md flex-col items-center justify-center px-5 py-10 sm:py-14">
+        <div className="w-full rounded-card bg-white p-6 shadow-card sm:p-8">
           <ModeTabs modes={MODES} activeMode={activeMode} onSelectMode={handleSelectMode} />
 
-          <TimerDisplay remainingSeconds={displayedRemainingSeconds} statusText={activeStatusText} />
+          <TimerDisplay
+            remainingSeconds={displayedRemainingSeconds}
+            totalSeconds={modeTotalSeconds}
+            statusText={activeStatusText}
+          />
 
           <TimerControls isRunning={isRunning} onToggleRunning={handleToggleRunning} onReset={handleReset} />
 
@@ -207,9 +208,9 @@ export function TimerPage() {
           <SettingsPanel settings={settings} setSettings={setSettings} />
         </div>
 
-        <div className="mt-4 w-full max-w-md text-center text-xs text-zinc-500 dark:text-zinc-400">
-          Tip: switching mode pauses and resets the timer.
-        </div>
+        <p className="mt-5 max-w-sm text-center text-[11px] leading-relaxed text-pomodoro-caption">
+          切换模式会暂停并重置当前计时
+        </p>
       </div>
     </div>
   )
