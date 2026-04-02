@@ -1,54 +1,28 @@
-import { useEffect, useMemo, useRef } from 'react'
-import type { PomodoroModeKey, PomodoroProgress, PomodoroSettings } from '../types/pomodoro'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { PomodoroModeKey, PomodoroProgress, PomodoroSettings, PomodoroTask } from '../types/pomodoro'
 import { ModeTabs } from '../components/ModeTabs'
-import { TaskAndProgress } from '../components/TaskAndProgress'
 import { TimerControls } from '../components/TimerControls'
 import { TimerDisplay } from '../components/TimerDisplay'
-import { clampNumber } from '../utils/time'
+import { clampNumber, formatSeconds } from '../utils/time'
 import { playPomodoroEndSound } from '../utils/sound'
 import { requestNotificationPermission, sendPomodoroNotification } from '../utils/notification'
 import { useLocalStorageState } from '../hooks/useLocalStorageState'
-
-const LS_SETTINGS_KEY = 'pomodoro.settings'
-const LS_PROGRESS_KEY = 'pomodoro.progress'
-const LS_TASK_KEY = 'pomodoro.task'
-const LS_TIMER_KEY = 'pomodoro.timer'
-const LS_HISTORY_KEY = 'pomodoro.history'
-
-const DEFAULT_SETTINGS: PomodoroSettings = {
-  focusMinutes: 25,
-  shortBreakMinutes: 5,
-  longBreakMinutes: 15,
-  goalPomodoros: 4,
-  longBreakEvery: 4,
-  autoStartNext: true,
-}
-
-function getTodayISO(): string {
-  return new Date().toISOString().slice(0, 10)
-}
-
-function isoToUTCDate(iso: string): Date {
-  // `YYYY-MM-DD` → UTC midnight, stable across timezones for our ISO-based keys.
-  return new Date(`${iso}T00:00:00.000Z`)
-}
-
-function addDaysISO(iso: string, days: number): string {
-  const d = isoToUTCDate(iso)
-  d.setUTCDate(d.getUTCDate() + days)
-  return d.toISOString().slice(0, 10)
-}
-
-function getWeekStartISO(iso: string): string {
-  const d = isoToUTCDate(iso)
-  // Monday as start of week. getUTCDay(): Sun=0..Sat=6
-  const day = d.getUTCDay()
-  const diffFromMonday = (day + 6) % 7
-  d.setUTCDate(d.getUTCDate() - diffFromMonday)
-  return d.toISOString().slice(0, 10)
-}
-
-type PomodoroHistory = Record<string, number>
+import { TaskSummaryCard } from '../components/TaskSummaryCard'
+import {
+  DEFAULT_SETTINGS,
+  LS_ACTIVE_TASK_ID_KEY,
+  LS_HISTORY_KEY,
+  LS_PROGRESS_KEY,
+  LS_SETTINGS_KEY,
+  LS_TASKS_KEY,
+  LS_TASK_HISTORY_KEY,
+  LS_TASK_LEGACY_KEY,
+  LS_TIMER_KEY,
+  generateId,
+  getTodayISO,
+  type PomodoroHistory,
+  type PomodoroTaskHistory,
+} from '../utils/pomodoroStorage'
 
 function getModeDurationSeconds(mode: PomodoroModeKey, settings: PomodoroSettings): number {
   switch (mode) {
@@ -67,19 +41,27 @@ type TimerStorageState = {
   activeMode: PomodoroModeKey
   remainingSeconds: number
   isRunning: boolean
-  lastTickMs: number
+  endAtMs: number | null
 }
 
 export function TimerPage() {
   const todayISO = useMemo(() => getTodayISO(), [])
+  const [notificationPermission, setNotificationPermission] = useState<'default' | 'granted' | 'denied' | 'unsupported'>(() => {
+    if (typeof window === 'undefined') return 'unsupported'
+    if (!('Notification' in window)) return 'unsupported'
+    return Notification.permission
+  })
 
   const [settings] = useLocalStorageState<PomodoroSettings>(LS_SETTINGS_KEY, DEFAULT_SETTINGS)
   const [progress, setProgress] = useLocalStorageState<PomodoroProgress>(LS_PROGRESS_KEY, {
     completedFocusPomodoros: 0,
     lastDateISO: todayISO,
   })
-  const [taskName, setTaskName] = useLocalStorageState<string>(LS_TASK_KEY, '')
-  const [history, setHistory] = useLocalStorageState<PomodoroHistory>(LS_HISTORY_KEY, {})
+  const [, setHistory] = useLocalStorageState<PomodoroHistory>(LS_HISTORY_KEY, {})
+
+  const [tasks, setTasks] = useLocalStorageState<PomodoroTask[]>(LS_TASKS_KEY, [])
+  const [activeTaskId, setActiveTaskId] = useLocalStorageState<string>(LS_ACTIVE_TASK_ID_KEY, '')
+  const [, setTaskHistory] = useLocalStorageState<PomodoroTaskHistory>(LS_TASK_HISTORY_KEY, {})
 
   const MODES = useMemo(
     () => [
@@ -91,12 +73,11 @@ export function TimerPage() {
   )
 
   const initialTimerState = useMemo<TimerStorageState>(() => {
-    const now = Date.now()
     return {
       activeMode: 'FOCUS',
       remainingSeconds: getModeDurationSeconds('FOCUS', settings),
       isRunning: false,
-      lastTickMs: now,
+      endAtMs: null,
     }
   }, [settings])
 
@@ -118,6 +99,16 @@ export function TimerPage() {
     return MODES.find((m) => m.key === activeMode)?.statusText ?? 'FOCUSING'
   }, [MODES, activeMode])
 
+  // Update tab title so remaining time is visible when switching tabs.
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const prev = document.title
+    document.title = `${formatSeconds(remainingSeconds)} · 番茄钟`
+    return () => {
+      document.title = prev
+    }
+  }, [remainingSeconds])
+
   // Reset today's progress when date changes.
   useEffect(() => {
     if (progress.lastDateISO === todayISO) return
@@ -134,32 +125,64 @@ export function TimerPage() {
     })
   }, [progress.completedFocusPomodoros, progress.lastDateISO, setHistory, todayISO])
 
+  // Migrate legacy single-task name into the new task list.
+  const didMigrateTasksRef = useRef(false)
+  useEffect(() => {
+    if (didMigrateTasksRef.current) return
+    didMigrateTasksRef.current = true
+
+    if (tasks.length > 0) return
+    if (typeof window === 'undefined') return
+
+    const legacyName = (window.localStorage.getItem(LS_TASK_LEGACY_KEY) ?? '').trim()
+    const nameToUse = legacyName || '编写 Vibe Coding 教程'
+
+    const id = generateId()
+    setTasks([{ id, name: nameToUse, createdAtMs: Date.now() }])
+    setActiveTaskId(id)
+  }, [tasks.length, setTasks, setActiveTaskId])
+
+  // Ensure active task id is valid.
+  useEffect(() => {
+    if (tasks.length === 0) return
+    if (!activeTaskId || !tasks.some((t) => t.id === activeTaskId)) {
+      setActiveTaskId(tasks[0]?.id ?? '')
+    }
+  }, [activeTaskId, tasks, setActiveTaskId])
+
   const didHandleEndRef = useRef(false)
 
   // Request notification permission on page load.
   useEffect(() => {
-    void requestNotificationPermission()
+    void (async () => {
+      await requestNotificationPermission()
+      if (!('Notification' in window)) {
+        setNotificationPermission('unsupported')
+        return
+      }
+      setNotificationPermission(Notification.permission)
+    })()
   }, [])
 
   // Timer tick.
   useEffect(() => {
     if (!isRunning) return
 
-    // On resume / refresh, compensate for time passed while not ticking (tab throttling, reload).
+    // Ensure we have a stable "end at" timestamp to avoid drift.
     setTimerState((s) => {
-      const now = Date.now()
-      const deltaSeconds = Math.max(0, Math.floor((now - s.lastTickMs) / 1000))
-      if (deltaSeconds === 0) return { ...s, lastTickMs: now }
-      return { ...s, remainingSeconds: Math.max(0, s.remainingSeconds - deltaSeconds), lastTickMs: now }
+      if (s.endAtMs != null) return s
+      return { ...s, endAtMs: Date.now() + s.remainingSeconds * 1000 }
     })
 
     const id = window.setInterval(() => {
-      setTimerState((s) => ({
-        ...s,
-        remainingSeconds: Math.max(0, s.remainingSeconds - 1),
-        lastTickMs: Date.now(),
-      }))
-    }, 1000)
+      setTimerState((s) => {
+        if (!s.isRunning) return s
+        const endAt = s.endAtMs ?? Date.now() + s.remainingSeconds * 1000
+        const nextRemaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000))
+        if (nextRemaining === s.remainingSeconds && endAt === s.endAtMs) return s
+        return { ...s, remainingSeconds: nextRemaining, endAtMs: endAt }
+      })
+    }, 250)
 
     return () => window.clearInterval(id)
   }, [isRunning, setTimerState])
@@ -200,20 +223,30 @@ export function TimerPage() {
     if (completedThisEnd > 0) {
       setProgress({ ...progress, completedFocusPomodoros: nextCompletedFocusPomodoros })
       setHistory((h) => ({ ...h, [todayISO]: (h[todayISO] ?? 0) + 1 }))
+
+      if (activeTaskId) {
+        setTaskHistory((th) => {
+          const existing = th[activeTaskId] ?? {}
+          return {
+            ...th,
+            [activeTaskId]: { ...existing, [todayISO]: (existing[todayISO] ?? 0) + 1 },
+          }
+        })
+      }
     }
 
     // This effect runs only when the countdown reaches 0, so state updates here
     // are safe and prevent double-counting via `didHandleEndRef`.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setTimerState((s) => ({
-      ...s,
-      activeMode: nextMode,
-      remainingSeconds: nextDurationSeconds,
-      lastTickMs: Date.now(),
-    }))
-
-    // Auto start is optional; if disabled, keep timer paused on the next mode.
-    setTimerState((s) => ({ ...s, isRunning: settings.autoStartNext }))
+    setTimerState((s) => {
+      const nextRunning = settings.autoStartNext
+      return {
+        ...s,
+        activeMode: nextMode,
+        remainingSeconds: nextDurationSeconds,
+        isRunning: nextRunning,
+        endAtMs: nextRunning ? Date.now() + nextDurationSeconds * 1000 : null,
+      }
+    })
   }, [
     activeMode,
     isRunning,
@@ -225,7 +258,9 @@ export function TimerPage() {
     settings,
     setTimerState,
     setHistory,
+    activeTaskId,
     todayISO,
+    setTaskHistory,
   ])
 
   const handleSelectMode = (mode: PomodoroModeKey) => {
@@ -233,16 +268,21 @@ export function TimerPage() {
       activeMode: mode,
       isRunning: false,
       remainingSeconds: getModeDurationSeconds(mode, settings),
-      lastTickMs: Date.now(),
+      endAtMs: null,
     })
   }
 
   const handleToggleRunning = () => {
     setTimerState((s) => {
-      const now = Date.now()
       const total = getModeDurationSeconds(s.activeMode, settings)
       const nextRemaining = Math.min(total, Math.max(0, s.remainingSeconds))
-      return { ...s, remainingSeconds: nextRemaining, isRunning: !s.isRunning, lastTickMs: now }
+      const nextRunning = !s.isRunning
+      return {
+        ...s,
+        remainingSeconds: nextRemaining,
+        isRunning: nextRunning,
+        endAtMs: nextRunning ? Date.now() + nextRemaining * 1000 : null,
+      }
     })
   }
 
@@ -251,23 +291,16 @@ export function TimerPage() {
       ...s,
       isRunning: false,
       remainingSeconds: getModeDurationSeconds(s.activeMode, settings),
-      lastTickMs: Date.now(),
+      endAtMs: null,
     }))
   }
 
   const modeTotalSeconds = getModeDurationSeconds(activeMode, settings)
-  const todayCompleted = history[todayISO] ?? progress.completedFocusPomodoros
-  const weekStartISO = useMemo(() => getWeekStartISO(todayISO), [todayISO])
-  const weekCompleted = useMemo(() => {
-    let sum = 0
-    let cursor = weekStartISO
-    for (let i = 0; i < 7; i += 1) {
-      sum += history[cursor] ?? 0
-      if (cursor === todayISO) break
-      cursor = addDaysISO(cursor, 1)
-    }
-    return sum
-  }, [history, todayISO, weekStartISO])
+  const notificationHint = useMemo(() => {
+    if (notificationPermission === 'unsupported') return '当前浏览器不支持通知提醒'
+    if (notificationPermission === 'denied') return '你已拒绝通知权限，可在浏览器设置中重新开启'
+    return null
+  }, [notificationPermission])
 
   return (
     <div className="min-h-full px-5 py-10 sm:py-14">
@@ -297,14 +330,18 @@ export function TimerPage() {
             </div>
 
             <div className="mt-auto pb-3">
-              <TaskAndProgress
-                taskName={taskName}
-                onTaskNameChange={setTaskName}
+              <TaskSummaryCard
+                tasks={tasks}
+                activeTaskId={activeTaskId}
                 completedFocusPomodoros={progress.completedFocusPomodoros}
                 goalPomodoros={settings.goalPomodoros}
-                todayCompleted={todayCompleted}
-                weekCompleted={weekCompleted}
               />
+
+              {notificationHint ? (
+                <p className="mt-3 max-w-sm text-center text-[11px] leading-relaxed text-pomodoro-caption">
+                  {notificationHint}
+                </p>
+              ) : null}
 
               <p className="mt-5 max-w-sm text-center text-[11px] leading-relaxed text-pomodoro-caption">
                 切换模式会暂停并重置当前计时

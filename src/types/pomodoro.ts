@@ -22,3 +22,9 @@ export interface PomodoroProgress {
   lastDateISO: string
 }
 
+export interface PomodoroTask {
+  id: string
+  name: string
+  createdAtMs: number
+}
+
