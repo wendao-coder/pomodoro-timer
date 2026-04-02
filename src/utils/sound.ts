@@ -1,5 +1,16 @@
 export function playPomodoroEndSound(): void {
   if (typeof window === 'undefined') return
+
+  // Prefer a real audio asset from `/public`, fallback to WebAudio beeps.
+  try {
+    const audio = new Audio('/sounds/pomodoro-end.wav')
+    audio.volume = 0.9
+    void audio.play()
+    return
+  } catch {
+    // Fallback below.
+  }
+
   const AudioContextCtor =
     window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof window.AudioContext }).webkitAudioContext
   if (!AudioContextCtor) return

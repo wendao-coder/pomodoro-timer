@@ -3,6 +3,8 @@ export interface TaskAndProgressProps {
   onTaskNameChange: (value: string) => void
   completedFocusPomodoros: number
   goalPomodoros: number
+  todayCompleted: number
+  weekCompleted: number
 }
 
 function TaskDocIcon() {
@@ -32,6 +34,8 @@ export function TaskAndProgress({
   onTaskNameChange,
   completedFocusPomodoros,
   goalPomodoros,
+  todayCompleted,
+  weekCompleted,
 }: TaskAndProgressProps) {
   return (
     <div
@@ -56,6 +60,9 @@ export function TaskAndProgress({
           />
           <p className="mt-1 text-xs font-medium text-pomodoro-task-sub">
             {completedFocusPomodoros} / {goalPomodoros} 番茄钟
+          </p>
+          <p className="mt-0.5 text-[11px] font-medium text-pomodoro-caption">
+            今日 {todayCompleted} · 本周 {weekCompleted}
           </p>
         </div>
         <div className="shrink-0 self-center opacity-90" aria-hidden>
